@@ -14,6 +14,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.models import Q, F
+from django.contrib.admin.models import LogEntry
+from django.contrib.admin.options import get_content_type_for_model
 from mooringlicensing.components.approvals.models import (
     Sticker, AnnualAdmissionPermit, AuthorisedUserPermit, DcvPermitDocument,
     MooringLicence, Approval, WaitingListAllocation,
@@ -30,7 +32,7 @@ from mooringlicensing.components.proposals.models import (
 from mooringlicensing.components.payments_ml.models import ApplicationFee, StickerActionFee
 
 from ledger_api_client.ledger_models import Invoice
-from ledger_api_client.managed_models import SystemUser
+from ledger_api_client.managed_models import SystemUser, SystemGroup
 from rest_framework import serializers
 from copy import deepcopy
 import logging
@@ -1173,6 +1175,16 @@ def getSystemUserExport(filters, num):
 
     return qs[:num]
 
+def getSystemGroupLogExport(filters, num):
+
+    qs = LogEntry.objects.filter(content_type=get_content_type_for_model(SystemGroup)).order_by("-id")
+
+    #TODO data from and to filters
+
+    #TODO user group filter
+    
+    return qs[:num]
+
 def getInvoiceExport(filters, num):
 
     qs = Invoice.objects.order_by("-id")
@@ -1230,6 +1242,8 @@ def exportModelData(model, filters, num_records):
         return getPrintExport(filters, num_records)
     elif model == "system_user":
         return getSystemUserExport(filters, num_records)
+    elif model == "system_group_log":
+        return getSystemGroupLogExport(filters, num_records)
     elif model == "invoice":
         return getInvoiceExport(filters, num_records)
     else:
@@ -1806,6 +1820,34 @@ def getSystemUserExportFields(data):
 
     return header, columns
 
+def getSystemGroupLogExportFields(data):
+
+    header = ["Group", "Date/Time", "User", "Action"]
+
+    system_users = SystemUser.objects.filter(
+        ledger_id=OuterRef("user_id")
+    )
+
+    columns = list(data.annotate(
+            user_first_name=Subquery(
+                system_users.values("legal_first_name")[:1]
+            ),
+            user_last_name=Subquery(
+                system_users.values("legal_last_name")[:1]
+            ),
+            user_name=Concat(
+                "user_first_name",
+                Value(" "),
+                "user_last_name",
+                output_field=CharField(),
+            ),
+        ).values_list(
+        "object_repr", "action_time", "user_name", "change_message"
+        )
+    )
+
+    return header, columns
+
 def getInvoiceExportFields(data):
     header = ["Invoice Reference", "Fee Source", "Fee Source Type", "Status", "Created At", "Settled At", "Amount", "Description"]
 
@@ -1891,6 +1933,8 @@ def formatExportData(model, data, format):
         header, columns = getStickerExportFields(data)
     elif model == "system_user":
         header, columns = getSystemUserExportFields(data)
+    elif model == "system_group_log":
+        header, columns = getSystemGroupLogExportFields(data)
     elif model == "invoice":
         header, columns = getInvoiceExportFields(data)
     else:
